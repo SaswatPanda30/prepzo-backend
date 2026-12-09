@@ -18,6 +18,7 @@ import com.prepzo.backend.exception.InvalidFileException;
 import com.prepzo.backend.exception.MaxResumeLimitException;
 import com.prepzo.backend.exception.ResourceNotFoundException;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -53,6 +54,9 @@ public class FirestoreResumeService {
     private final StorageClient storageClient;
     private final ResumeAnalysisService resumeAnalysisService;
     private final ObjectMapper objectMapper;
+
+    @Value("${firebase.storage-bucket}")
+    private String firebaseStorageBucket;
 
     public FirestoreResumeService(
             com.google.cloud.firestore.Firestore firestore,
@@ -214,7 +218,7 @@ public class FirestoreResumeService {
 
         try {
 
-            storageClient.bucket().create(
+            storageClient.bucket(firebaseStorageBucket).create(
                     path,
                     fileBytes,
                     "application/pdf"
@@ -229,7 +233,7 @@ public class FirestoreResumeService {
         } catch (Exception exception) {
 
             if (uploaded) {
-                Blob blob = storageClient.bucket().get(path);
+                Blob blob = storageClient.bucket(firebaseStorageBucket).get(path);
 
                 if (blob != null) {
                     blob.delete();
@@ -330,7 +334,7 @@ public class FirestoreResumeService {
             );
         }
 
-        Blob blob = storageClient.bucket().get(path);
+        Blob blob = storageClient.bucket(firebaseStorageBucket).get(path);
 
         if (blob == null || !blob.exists()) {
             throw new ResourceNotFoundException(
@@ -359,7 +363,7 @@ public class FirestoreResumeService {
 
         if (path != null && !path.isBlank()) {
 
-            Blob blob = storageClient.bucket().get(path);
+            Blob blob = storageClient.bucket(firebaseStorageBucket).get(path);
 
             if (blob != null) {
                 blob.delete();
@@ -828,3 +832,4 @@ public class FirestoreResumeService {
         );
     }
 }
+
