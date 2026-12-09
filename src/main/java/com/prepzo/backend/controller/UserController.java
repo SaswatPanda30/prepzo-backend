@@ -7,9 +7,9 @@ import com.google.firebase.auth.FirebaseAuthException;
 import com.google.firebase.auth.UserInfo;
 import com.google.firebase.auth.UserRecord;
 
-import com.prepzo.backend.entity.User;
-import com.prepzo.backend.service.UserService;
-import com.prepzo.backend.controller.dto.UserProfileRequest;
+import com.prepzo.backend.dto.UserProfileRequest;
+import com.prepzo.backend.dto.UserProfileResponse;
+import com.prepzo.backend.service.FirestoreUserService;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -19,21 +19,22 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/users")
 public class UserController {
 
-    private final UserService userService;
+    private final FirestoreUserService userService;
     private final FirebaseApp firebaseApp;
 
     public UserController(
-            UserService userService,
+            FirestoreUserService userService,
             FirebaseApp firebaseApp) {
 
         this.userService = userService;
         this.firebaseApp = firebaseApp;
     }
 
-    // Sync Firebase user details with MySQL
+    // Sync Firebase Authentication details with Firestore.
     @PostMapping("/sync")
-    public ResponseEntity<User> syncUser(
-            Authentication authentication) throws FirebaseAuthException {
+    public ResponseEntity<UserProfileResponse> syncUser(
+            Authentication authentication)
+            throws Exception {
 
         String firebaseUid = authentication.getName();
 
@@ -63,7 +64,7 @@ public class UserController {
             authProvider = providers[0].getProviderId();
         }
 
-        User savedUser = userService.syncUser(
+        UserProfileResponse savedUser = userService.syncUser(
                 firebaseUid,
                 name,
                 email,
@@ -74,31 +75,29 @@ public class UserController {
         return ResponseEntity.ok(savedUser);
     }
 
-    // Get the currently logged-in user's profile
+    // Get the currently logged-in user's profile.
     @GetMapping("/me")
-    public ResponseEntity<User> getCurrentUser(
-            Authentication authentication) {
+    public ResponseEntity<UserProfileResponse> getCurrentUser(
+            Authentication authentication) throws Exception {
 
         String firebaseUid = authentication.getName();
 
-        User user = userService.getUserByFirebaseUid(firebaseUid);
-
-        return ResponseEntity.ok(user);
+        return ResponseEntity.ok(
+                userService.getUserByFirebaseUid(firebaseUid)
+        );
     }
 
-    // Update the currently logged-in user's profile
+    // Update the currently logged-in user's profile.
     @PutMapping("/me")
-    public ResponseEntity<User> updateProfile(
+    public ResponseEntity<UserProfileResponse> updateProfile(
             Authentication authentication,
-            @RequestBody UserProfileRequest request) {
+            @RequestBody UserProfileRequest request)
+            throws Exception {
 
         String firebaseUid = authentication.getName();
 
-        User updatedUser = userService.updateUserProfile(
-                firebaseUid,
-                request
+        return ResponseEntity.ok(
+                userService.updateUserProfile(firebaseUid, request)
         );
-
-        return ResponseEntity.ok(updatedUser);
     }
 }

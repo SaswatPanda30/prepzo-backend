@@ -1,13 +1,13 @@
 
 package com.prepzo.backend.controller;
 
-import com.prepzo.backend.dto.ResumeResponse;
-import com.prepzo.backend.dto.ATSAnalysisResponse;
-import com.prepzo.backend.entity.Resume;
-import com.prepzo.backend.service.ResumeService;
+import com.prepzo.backend.dto.FirestoreResumeResponse;
+import com.prepzo.backend.dto.FirestoreATSAnalysisResponse;
+import com.prepzo.backend.service.FirestoreResumeService;
 
-import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -16,17 +16,17 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/resumes")
 public class ResumeController {
 
-    private final ResumeService resumeService;
+    private final FirestoreResumeService firestoreResumeService;
 
-    public ResumeController(ResumeService resumeService) {
-        this.resumeService = resumeService;
+    public ResumeController(
+            FirestoreResumeService firestoreResumeService) {
+        this.firestoreResumeService = firestoreResumeService;
     }
 
     // Upload a resume PDF
@@ -34,7 +34,7 @@ public class ResumeController {
             value = "/upload",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE
     )
-    public ResponseEntity<ResumeResponse> uploadResume(
+    public ResponseEntity<FirestoreResumeResponse> uploadResume(
             Authentication authentication,
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "title", required = false) String title
@@ -42,100 +42,111 @@ public class ResumeController {
 
         String firebaseUid = authentication.getName();
 
-        Resume savedResume = resumeService.uploadResume(
-                firebaseUid,
-                file,
-                title
-        );
+        FirestoreResumeResponse savedResume =
+                firestoreResumeService.uploadResume(
+                        firebaseUid,
+                        file,
+                        title
+                );
 
-        return ResponseEntity.ok(
-                resumeService.convertToResponse(savedResume)
-        );
+        return ResponseEntity.ok(savedResume);
     }
 
     // Get all resumes belonging to the logged-in user
     @GetMapping
-    public ResponseEntity<List<ResumeResponse>> getUserResumes(
+    public ResponseEntity<List<FirestoreResumeResponse>> getUserResumes(
             Authentication authentication) {
 
         String firebaseUid = authentication.getName();
 
-        List<ResumeResponse> resumes = resumeService
-                .getUserResumes(firebaseUid)
-                .stream()
-                .map(resumeService::convertToResponse)
-                .toList();
+        List<FirestoreResumeResponse> resumes =
+                firestoreResumeService.getUserResumes(firebaseUid);
 
         return ResponseEntity.ok(resumes);
     }
 
-    // Get a specific resume belonging to the logged-in user
+    // Get a specific resume
     @GetMapping("/{id}")
-    public ResponseEntity<ResumeResponse> getResumeById(
+    public ResponseEntity<FirestoreResumeResponse> getResumeById(
             Authentication authentication,
-            @PathVariable Long id) {
+            @PathVariable String id) {
 
         String firebaseUid = authentication.getName();
 
-        Resume resume = resumeService.getResumeById(
-                firebaseUid,
-                id
-        );
+        FirestoreResumeResponse resume =
+                firestoreResumeService.getResumeById(
+                        firebaseUid,
+                        id
+                );
 
-        return ResponseEntity.ok(
-                resumeService.convertToResponse(resume)
-        );
+        return ResponseEntity.ok(resume);
     }
 
-    // Delete a resume belonging to the logged-in user
+    // Delete a resume
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteResume(
             Authentication authentication,
-            @PathVariable Long id) throws IOException {
+            @PathVariable String id) {
 
         String firebaseUid = authentication.getName();
 
-        resumeService.deleteResume(firebaseUid, id);
+        firestoreResumeService.deleteResume(firebaseUid, id);
 
         return ResponseEntity.noContent().build();
     }
 
-    // Set a resume as the default resume
+    // Set a resume as default
     @PutMapping("/{id}/default")
-    public ResponseEntity<ResumeResponse> setDefaultResume(
+    public ResponseEntity<FirestoreResumeResponse> setDefaultResume(
             Authentication authentication,
-            @PathVariable Long id) {
+            @PathVariable String id) {
 
         String firebaseUid = authentication.getName();
 
-        Resume updatedResume = resumeService.setDefaultResume(
-                firebaseUid,
-                id
-        );
+        FirestoreResumeResponse updatedResume =
+                firestoreResumeService.setDefaultResume(
+                        firebaseUid,
+                        id
+                );
 
-        return ResponseEntity.ok(
-                resumeService.convertToResponse(updatedResume)
-        );
+        return ResponseEntity.ok(updatedResume);
     }
 
-    // Preview resume PDF in the browser
+    // Preview resume PDF in browser
     @GetMapping("/{id}/preview")
     public ResponseEntity<Resource> previewResume(
             Authentication authentication,
-            @PathVariable Long id) {
+            @PathVariable String id) {
 
         String firebaseUid = authentication.getName();
 
-        Path filePath = resumeService.getResumeFilePath(
-                firebaseUid,
-                id
-        );
+        FirestoreResumeResponse resume =
+                firestoreResumeService.getResumeById(
+                        firebaseUid,
+                        id
+                );
 
-        Resource resource = new FileSystemResource(filePath);
+        byte[] pdfBytes =
+                firestoreResumeService.getResumePdf(
+                        firebaseUid,
+                        id
+                );
+
+        ByteArrayResource resource =
+                new ByteArrayResource(pdfBytes);
+
+        ContentDisposition disposition =
+                ContentDisposition.inline()
+                        .filename(resume.originalFilename())
+                        .build();
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        disposition.toString()
+                )
+                .contentLength(pdfBytes.length)
                 .body(resource);
     }
 
@@ -143,44 +154,56 @@ public class ResumeController {
     @GetMapping("/{id}/download")
     public ResponseEntity<Resource> downloadResume(
             Authentication authentication,
-            @PathVariable Long id) {
+            @PathVariable String id) {
 
         String firebaseUid = authentication.getName();
 
-        Path filePath = resumeService.getResumeFilePath(
-                firebaseUid,
-                id
-        );
+        FirestoreResumeResponse resume =
+                firestoreResumeService.getResumeById(
+                        firebaseUid,
+                        id
+                );
 
-        Resource resource = new FileSystemResource(filePath);
+        byte[] pdfBytes =
+                firestoreResumeService.getResumePdf(
+                        firebaseUid,
+                        id
+                );
+
+        ByteArrayResource resource =
+                new ByteArrayResource(pdfBytes);
+
+        ContentDisposition disposition =
+                ContentDisposition.attachment()
+                        .filename(resume.originalFilename())
+                        .build();
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(
                         HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"" +
-                                filePath.getFileName() + "\""
+                        disposition.toString()
                 )
+                .contentLength(pdfBytes.length)
                 .body(resource);
     }
 
-    // Generate or retrieve ATS analysis for a resume
+    // Generate or retrieve ATS analysis
     @PostMapping("/{id}/analyze")
-    public ResponseEntity<ATSAnalysisResponse> analyzeResume(
+    public ResponseEntity<FirestoreATSAnalysisResponse> analyzeResume(
             Authentication authentication,
-            @PathVariable Long id,
-            @RequestParam(defaultValue = "false") boolean forceReanalysis) {
+            @PathVariable String id,
+            @RequestParam(defaultValue = "false")
+            boolean forceReanalysis) {
 
         String firebaseUid = authentication.getName();
 
-        Resume analyzedResume = resumeService.analyzeResume(
-                firebaseUid,
-                id,
-                forceReanalysis
-        );
-
-        ATSAnalysisResponse response =
-                resumeService.convertToATSResponse(analyzedResume);
+        FirestoreATSAnalysisResponse response =
+                firestoreResumeService.analyzeResume(
+                        firebaseUid,
+                        id,
+                        forceReanalysis
+                );
 
         return ResponseEntity.ok(response);
     }

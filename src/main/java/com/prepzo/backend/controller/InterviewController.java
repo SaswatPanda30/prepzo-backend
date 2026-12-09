@@ -1,10 +1,9 @@
-
 package com.prepzo.backend.controller;
 
-import com.prepzo.backend.entity.InterviewSession;
 import com.prepzo.backend.service.GeminiInterviewService;
-import com.prepzo.backend.service.ResumeService;
-import com.prepzo.backend.service.InterviewSessionService;
+import com.prepzo.backend.service.FirestoreResumeService;
+import com.prepzo.backend.service.FirestoreInterviewService;
+import com.prepzo.backend.service.FirestoreInterviewService.InterviewSessionData;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -29,90 +28,88 @@ import java.util.List;
 public class InterviewController {
 
     private final GeminiInterviewService geminiInterviewService;
-    private final ResumeService resumeService;
-    private final InterviewSessionService interviewSessionService;
+    private final FirestoreResumeService resumeService;
+    private final FirestoreInterviewService interviewService;
     private final ObjectMapper objectMapper;
 
     public InterviewController(
             GeminiInterviewService geminiInterviewService,
-            ResumeService resumeService,
-            InterviewSessionService interviewSessionService,
+            FirestoreResumeService resumeService,
+            FirestoreInterviewService interviewService,
             ObjectMapper objectMapper) {
 
         this.geminiInterviewService = geminiInterviewService;
         this.resumeService = resumeService;
-        this.interviewSessionService = interviewSessionService;
+        this.interviewService = interviewService;
         this.objectMapper = objectMapper;
     }
 
-    // Dashboard statistics and recent interview sessions
+    // --------------------------------------------------
+    // DASHBOARD
+    // --------------------------------------------------
+
     @GetMapping("/dashboard")
     public ResponseEntity<DashboardResponse> getDashboard(
             Authentication authentication) {
 
         String firebaseUid = authentication.getName();
 
-        List<InterviewSession> sessions =
-                interviewSessionService.getUserSessions(firebaseUid);
+        List<InterviewSessionData> sessions =
+                interviewService.getUserSessions(firebaseUid);
 
-        // Count only normally completed interviews
-        List<InterviewSession> completedSessions = sessions.stream()
-                .filter(session ->
-                        "COMPLETED".equals(session.getStatus()))
-                .toList();
+        List<InterviewSessionData> completedSessions =
+                sessions.stream()
+                        .filter(session ->
+                                "COMPLETED".equals(session.status()))
+                        .toList();
 
         long completedInterviews = completedSessions.size();
 
-        // Count answers across all sessions
         int totalQuestionsAnswered = sessions.stream()
                 .mapToInt(session ->
-                        session.getAnsweredQuestions() == null
+                        session.answeredQuestions() == null
                                 ? 0
-                                : session.getAnsweredQuestions())
+                                : session.answeredQuestions())
                 .sum();
 
-        // Include completed and early-ended sessions in average score
-        BigDecimal averageScore = sessions.stream()
+        BigDecimal totalScore = sessions.stream()
                 .filter(session ->
-                        "COMPLETED".equals(session.getStatus())
-                                || "EARLY_ENDED".equals(session.getStatus()))
-                .map(InterviewSession::getOverallScore)
+                        "COMPLETED".equals(session.status())
+                                || "EARLY_ENDED".equals(session.status()))
+                .map(InterviewSessionData::overallScore)
                 .filter(score -> score != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         long scoredInterviews = sessions.stream()
                 .filter(session ->
-                        "COMPLETED".equals(session.getStatus())
-                                || "EARLY_ENDED".equals(session.getStatus()))
-                .filter(session -> session.getOverallScore() != null)
+                        "COMPLETED".equals(session.status())
+                                || "EARLY_ENDED".equals(session.status()))
+                .filter(session -> session.overallScore() != null)
                 .count();
 
-        if (scoredInterviews > 0) {
-            averageScore = averageScore.divide(
-                    BigDecimal.valueOf(scoredInterviews),
-                    1,
-                    RoundingMode.HALF_UP
-            );
-        } else {
-            averageScore = BigDecimal.ZERO;
-        }
+        BigDecimal averageScore = scoredInterviews > 0
+                ? totalScore.divide(
+                BigDecimal.valueOf(scoredInterviews),
+                1,
+                RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
 
-        // Latest five sessions, including early-ended and in-progress
-        List<RecentSessionResponse> recentSessions = sessions.stream()
-                .limit(5)
-                .map(session -> new RecentSessionResponse(
-                        session.getId(),
-                        session.getJobRole(),
-                        session.getInterviewType(),
-                        session.getDifficulty(),
-                        session.getStatus(),
-                        session.getAnsweredQuestions(),
-                        session.getOverallScore(),
-                        session.getDurationSeconds(),
-                        session.getStartedAt(),
-                        session.getCompletedAt()
-                ))
-                .toList();
+        List<RecentSessionResponse> recentSessions =
+                sessions.stream()
+                        .limit(5)
+                        .map(session -> new RecentSessionResponse(
+                                session.id(),
+                                session.jobRole(),
+                                session.interviewType(),
+                                session.difficulty(),
+                                session.status(),
+                                session.answeredQuestions(),
+                                session.overallScore(),
+                                session.durationSeconds(),
+                                session.startedAt(),
+                                session.completedAt()
+                        ))
+                        .toList();
 
         return ResponseEntity.ok(
                 new DashboardResponse(
@@ -124,7 +121,44 @@ public class InterviewController {
         );
     }
 
-    // Create a new interview session
+    // --------------------------------------------------
+    // COMPLETE INTERVIEW HISTORY
+    // --------------------------------------------------
+
+    @GetMapping("/history")
+    public ResponseEntity<List<InterviewHistoryResponse>> getInterviewHistory(
+            Authentication authentication) {
+
+        String firebaseUid = authentication.getName();
+
+        List<InterviewHistoryResponse> history =
+                interviewService.getUserSessions(firebaseUid)
+                        .stream()
+                        .map(session -> new InterviewHistoryResponse(
+                                session.id(),
+                                session.id(),
+                                session.resumeId(),
+                                session.jobRole(),
+                                session.interviewType(),
+                                session.difficulty(),
+                                session.status(),
+                                session.answeredQuestions(),
+                                session.overallScore(),
+                                session.durationSeconds(),
+                                session.durationMinutes(),
+                                session.startedAt(),
+                                session.completedAt(),
+                                session.createdAt()
+                        ))
+                        .toList();
+
+        return ResponseEntity.ok(history);
+    }
+
+    // --------------------------------------------------
+    // START INTERVIEW
+    // --------------------------------------------------
+
     @PostMapping("/start")
     public ResponseEntity<StartInterviewResponse> startInterview(
             @Valid @RequestBody StartInterviewRequest request,
@@ -132,25 +166,29 @@ public class InterviewController {
 
         String firebaseUid = authentication.getName();
 
-        InterviewSession session = interviewSessionService.startSession(
-                firebaseUid,
-                request.resumeId(),
-                request.jobRole(),
-                request.interviewType(),
-                request.difficulty(),
-                request.durationMinutes()
-        );
+        InterviewSessionData session =
+                interviewService.startSession(
+                        firebaseUid,
+                        request.resumeId(),
+                        request.jobRole(),
+                        request.interviewType(),
+                        request.difficulty(),
+                        request.durationMinutes()
+                );
 
         return ResponseEntity.ok(
                 new StartInterviewResponse(
-                        session.getId(),
-                        session.getStatus(),
-                        session.getStartedAt()
+                        session.id(),
+                        session.status(),
+                        session.startedAt()
                 )
         );
     }
 
-    // Generate personalized opening question
+    // --------------------------------------------------
+    // GENERATE OPENING QUESTION
+    // --------------------------------------------------
+
     @PostMapping("/questions")
     public ResponseEntity<InterviewQuestionResponse> generateQuestion(
             @Valid @RequestBody InterviewQuestionRequest request,
@@ -163,19 +201,23 @@ public class InterviewController {
                 request.resumeId()
         );
 
-        String question = geminiInterviewService.generateOpeningQuestion(
-                resumeText,
-                request.jobRole(),
-                request.interviewType(),
-                request.difficulty()
-        );
+        String question =
+                geminiInterviewService.generateOpeningQuestion(
+                        resumeText,
+                        request.jobRole(),
+                        request.interviewType(),
+                        request.difficulty()
+                );
 
         return ResponseEntity.ok(
                 new InterviewQuestionResponse(question)
         );
     }
 
-    // Evaluate and save candidate answer
+    // --------------------------------------------------
+    // EVALUATE AND SAVE ANSWER
+    // --------------------------------------------------
+
     @PostMapping("/evaluate")
     public ResponseEntity<InterviewEvaluationResponse> evaluateAnswer(
             @Valid @RequestBody InterviewEvaluationRequest request,
@@ -191,9 +233,11 @@ public class InterviewController {
         );
 
         try {
-            JsonNode evaluationJson = objectMapper.readTree(evaluation);
 
-            interviewSessionService.saveAnswer(
+            JsonNode evaluationJson =
+                    objectMapper.readTree(evaluation);
+
+            interviewService.saveAnswer(
                     firebaseUid,
                     request.sessionId(),
                     request.question(),
@@ -205,66 +249,76 @@ public class InterviewController {
                     new InterviewEvaluationResponse(evaluationJson)
             );
 
-        } catch (JacksonException e) {
+        } catch (JacksonException exception) {
+
             throw new IllegalStateException(
                     "Gemini returned an invalid evaluation JSON.",
-                    e
+                    exception
             );
         }
     }
 
-    // Complete an interview normally
+    // --------------------------------------------------
+    // COMPLETE INTERVIEW
+    // --------------------------------------------------
+
     @PostMapping("/{sessionId}/complete")
     public ResponseEntity<CompleteInterviewResponse> completeInterview(
-            @PathVariable Long sessionId,
+            @PathVariable String sessionId,
             Authentication authentication) {
 
         String firebaseUid = authentication.getName();
 
-        InterviewSession session = interviewSessionService.completeSession(
-                firebaseUid,
-                sessionId
-        );
-
-        return ResponseEntity.ok(
-                new CompleteInterviewResponse(
-                        session.getId(),
-                        session.getStatus(),
-                        session.getAnsweredQuestions(),
-                        session.getOverallScore(),
-                        session.getDurationSeconds(),
-                        session.getCompletedAt()
-                )
-        );
-    }
-
-    // End an interview early
-    @PostMapping("/{sessionId}/end-early")
-    public ResponseEntity<CompleteInterviewResponse> endInterviewEarly(
-            @PathVariable Long sessionId,
-            Authentication authentication) {
-
-        String firebaseUid = authentication.getName();
-
-        InterviewSession session =
-                interviewSessionService.endSessionEarly(
+        InterviewSessionData session =
+                interviewService.completeSession(
                         firebaseUid,
                         sessionId
                 );
 
         return ResponseEntity.ok(
-                new CompleteInterviewResponse(
-                        session.getId(),
-                        session.getStatus(),
-                        session.getAnsweredQuestions(),
-                        session.getOverallScore(),
-                        session.getDurationSeconds(),
-                        session.getCompletedAt()
-                )
+                toCompleteResponse(session)
         );
     }
 
-    // Generate a new question when candidate skips
+    // --------------------------------------------------
+    // END INTERVIEW EARLY
+    // --------------------------------------------------
+
+    @PostMapping("/{sessionId}/end-early")
+    public ResponseEntity<CompleteInterviewResponse> endInterviewEarly(
+            @PathVariable String sessionId,
+            Authentication authentication) {
+
+        String firebaseUid = authentication.getName();
+
+        InterviewSessionData session =
+                interviewService.endSessionEarly(
+                        firebaseUid,
+                        sessionId
+                );
+
+        return ResponseEntity.ok(
+                toCompleteResponse(session)
+        );
+    }
+
+    private CompleteInterviewResponse toCompleteResponse(
+            InterviewSessionData session) {
+
+        return new CompleteInterviewResponse(
+                session.id(),
+                session.status(),
+                session.answeredQuestions(),
+                session.overallScore(),
+                session.durationSeconds(),
+                session.completedAt()
+        );
+    }
+
+    // --------------------------------------------------
+    // SKIP QUESTION
+    // --------------------------------------------------
+
     @PostMapping("/skip")
     public ResponseEntity<InterviewQuestionResponse> skipQuestion(
             @Valid @RequestBody SkipQuestionRequest request,
@@ -277,21 +331,25 @@ public class InterviewController {
                 request.resumeId()
         );
 
-        String nextQuestion = geminiInterviewService.generateNextQuestion(
-                resumeText,
-                request.jobRole(),
-                request.interviewType(),
-                request.difficulty(),
-                request.currentQuestion(),
-                request.previousQuestions()
-        );
+        String nextQuestion =
+                geminiInterviewService.generateNextQuestion(
+                        resumeText,
+                        request.jobRole(),
+                        request.interviewType(),
+                        request.difficulty(),
+                        request.currentQuestion(),
+                        request.previousQuestions()
+                );
 
         return ResponseEntity.ok(
                 new InterviewQuestionResponse(nextQuestion)
         );
     }
 
-    // Dashboard response
+    // --------------------------------------------------
+    // RESPONSE DTOs
+    // --------------------------------------------------
+
     public record DashboardResponse(
             long completedInterviews,
             BigDecimal averageScore,
@@ -299,9 +357,8 @@ public class InterviewController {
             List<RecentSessionResponse> recentSessions
     ) {}
 
-    // Recent interview session response
     public record RecentSessionResponse(
-            Long sessionId,
+            String sessionId,
             String jobRole,
             String interviewType,
             String difficulty,
@@ -313,10 +370,31 @@ public class InterviewController {
             LocalDateTime completedAt
     ) {}
 
-    // Start interview request
+    public record InterviewHistoryResponse(
+            String id,
+            String sessionId,
+            String resumeId,
+            String jobRole,
+            String interviewType,
+            String difficulty,
+            String status,
+            Integer answeredQuestions,
+            BigDecimal overallScore,
+            Integer durationSeconds,
+            Integer durationMinutes,
+            LocalDateTime startedAt,
+            LocalDateTime completedAt,
+            LocalDateTime createdAt
+    ) {}
+
+    // --------------------------------------------------
+    // REQUEST DTOs
+    // --------------------------------------------------
+
     public record StartInterviewRequest(
-            @NotNull(message = "Resume ID is required")
-            Long resumeId,
+
+            @NotBlank(message = "Resume ID is required")
+            String resumeId,
 
             @NotBlank(message = "Job role is required")
             String jobRole,
@@ -332,17 +410,10 @@ public class InterviewController {
             Integer durationMinutes
     ) {}
 
-    // Start interview response
-    public record StartInterviewResponse(
-            Long sessionId,
-            String status,
-            LocalDateTime startedAt
-    ) {}
-
-    // Opening question request
     public record InterviewQuestionRequest(
-            @NotNull(message = "Resume ID is required")
-            Long resumeId,
+
+            @NotBlank(message = "Resume ID is required")
+            String resumeId,
 
             @NotBlank(message = "Job role is required")
             String jobRole,
@@ -354,13 +425,10 @@ public class InterviewController {
             String difficulty
     ) {}
 
-    // Opening question response
-    public record InterviewQuestionResponse(String question) {}
-
-    // Evaluation request
     public record InterviewEvaluationRequest(
-            @NotNull(message = "Session ID is required")
-            Long sessionId,
+
+            @NotBlank(message = "Session ID is required")
+            String sessionId,
 
             @NotBlank(message = "Question is required")
             String question,
@@ -375,23 +443,10 @@ public class InterviewController {
             String difficulty
     ) {}
 
-    // Evaluation response
-    public record InterviewEvaluationResponse(JsonNode evaluation) {}
-
-    // Complete or early-ended interview response
-    public record CompleteInterviewResponse(
-            Long sessionId,
-            String status,
-            Integer answeredQuestions,
-            BigDecimal overallScore,
-            Integer durationSeconds,
-            LocalDateTime completedAt
-    ) {}
-
-    // Skip question request
     public record SkipQuestionRequest(
-            @NotNull(message = "Resume ID is required")
-            Long resumeId,
+
+            @NotBlank(message = "Resume ID is required")
+            String resumeId,
 
             @NotBlank(message = "Job role is required")
             String jobRole,
@@ -406,5 +461,32 @@ public class InterviewController {
             String currentQuestion,
 
             List<String> previousQuestions
+    ) {}
+
+    // --------------------------------------------------
+    // RESPONSE DTOs
+    // --------------------------------------------------
+
+    public record StartInterviewResponse(
+            String sessionId,
+            String status,
+            LocalDateTime startedAt
+    ) {}
+
+    public record InterviewQuestionResponse(
+            String question
+    ) {}
+
+    public record InterviewEvaluationResponse(
+            JsonNode evaluation
+    ) {}
+
+    public record CompleteInterviewResponse(
+            String sessionId,
+            String status,
+            Integer answeredQuestions,
+            BigDecimal overallScore,
+            Integer durationSeconds,
+            LocalDateTime completedAt
     ) {}
 }

@@ -1,7 +1,7 @@
 
 package com.prepzo.backend.service;
 
-import com.prepzo.backend.controller.dto.UserProfileRequest;
+import com.prepzo.backend.dto.UserProfileRequest;
 import com.prepzo.backend.entity.User;
 import com.prepzo.backend.repository.UserRepository;
 

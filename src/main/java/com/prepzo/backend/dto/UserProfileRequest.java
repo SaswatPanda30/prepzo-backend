@@ -1,5 +1,5 @@
 
-package com.prepzo.backend.controller.dto;
+package com.prepzo.backend.dto;
 
 import java.util.List;
 

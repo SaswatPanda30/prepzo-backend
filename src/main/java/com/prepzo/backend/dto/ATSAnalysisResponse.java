@@ -1,4 +1,3 @@
-
 package com.prepzo.backend.dto;
 
 import java.time.LocalDateTime;
@@ -16,12 +15,10 @@ public record ATSAnalysisResponse(
         String summary,
         LocalDateTime analyzedAt
 ) {
-
     public record CategoryScore(
             String category,
             Integer score,
             Integer maxScore,
             String feedback
-    ) {
-    }
+    ) {}
 }
