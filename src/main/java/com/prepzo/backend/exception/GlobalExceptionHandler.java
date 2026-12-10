@@ -33,19 +33,48 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleNotFound(
             ResourceNotFoundException ex) {
-        return buildErrorResponse(HttpStatus.NOT_FOUND, ex.getMessage());
+
+        return buildErrorResponse(
+                HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
     @ExceptionHandler(InvalidFileException.class)
     public ResponseEntity<Map<String, Object>> handleInvalidFile(
             InvalidFileException ex) {
-        return buildErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
+
+        return buildErrorResponse(
+                HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
     @ExceptionHandler(MaxResumeLimitException.class)
     public ResponseEntity<Map<String, Object>> handleMaxResumeLimit(
             MaxResumeLimitException ex) {
-        return buildErrorResponse(HttpStatus.CONFLICT, ex.getMessage());
+
+        return buildErrorResponse(
+                HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    // NEW: Resume upload stage-specific error handler
+    @ExceptionHandler(ResumeUploadException.class)
+    public ResponseEntity<Map<String, Object>> handleResumeUploadException(
+            ResumeUploadException ex) {
+
+        logger.error(
+                "Resume upload failed at stage: {}",
+                ex.getStage(),
+                ex
+        );
+
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("timestamp", LocalDateTime.now());
+        error.put("status", HttpStatus.INTERNAL_SERVER_ERROR.value());
+        error.put("error", HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase());
+        error.put("stage", ex.getStage());
+        error.put("message", "Resume upload failed.");
+
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(error);
     }
 
     @ExceptionHandler(Exception.class)

@@ -17,6 +17,7 @@ import com.prepzo.backend.dto.FirestoreResumeResponse;
 import com.prepzo.backend.exception.InvalidFileException;
 import com.prepzo.backend.exception.MaxResumeLimitException;
 import com.prepzo.backend.exception.ResourceNotFoundException;
+import com.prepzo.backend.exception.ResumeUploadException;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -174,11 +175,15 @@ public class FirestoreResumeService {
             );
         }
 
-        QuerySnapshot querySnapshot =
-                await(resumeCollection(firebaseUid).get());
+        QuerySnapshot querySnapshot;
+        List<QueryDocumentSnapshot> existingResumes;
 
-        List<QueryDocumentSnapshot> existingResumes =
-                querySnapshot.getDocuments();
+        try {
+            querySnapshot = await(resumeCollection(firebaseUid).get());
+            existingResumes = querySnapshot.getDocuments();
+        } catch (Exception exception) {
+            throw new ResumeUploadException("FIRESTORE_READ", exception);
+        }
 
         if (existingResumes.size() >= MAX_RESUMES_PER_USER) {
             throw new MaxResumeLimitException(
@@ -215,35 +220,35 @@ public class FirestoreResumeService {
         data.put("updatedAt", Timestamp.now());
 
         boolean uploaded = false;
+        String stage = "STORAGE_UPLOAD";
 
         try {
-
             storageClient.bucket(firebaseStorageBucket).create(
                     path,
                     fileBytes,
                     "application/pdf"
             );
-
             uploaded = true;
 
+            stage = "FIRESTORE_WRITE";
             await(resumeDocument(firebaseUid, resumeId).set(data));
 
+            stage = "RESPONSE_MAPPING";
             return toResponse(data);
 
         } catch (Exception exception) {
-
             if (uploaded) {
-                Blob blob = storageClient.bucket(firebaseStorageBucket).get(path);
-
-                if (blob != null) {
-                    blob.delete();
+                try {
+                    Blob blob = storageClient.bucket(firebaseStorageBucket).get(path);
+                    if (blob != null) {
+                        blob.delete();
+                    }
+                } catch (Exception cleanupException) {
+                    exception.addSuppressed(cleanupException);
                 }
             }
 
-            throw new IOException(
-                    "Unable to save resume to Firebase.",
-                    exception
-            );
+            throw new ResumeUploadException(stage, exception);
         }
     }
 
@@ -832,4 +837,3 @@ public class FirestoreResumeService {
         );
     }
 }
-
